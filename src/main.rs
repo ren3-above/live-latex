@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 
-use webbrowser;
 use threadpool::ThreadPool;
+use webbrowser;
 
 #[macro_use]
 mod utils;
@@ -15,19 +15,51 @@ use utils::compile_latex;
 const MAXIMUM_THREAD_COUNT: usize = 4;
 
 fn main() {
+    // options
+    let mut interval = 1.0;
+    let mut file_path = "".to_string();
+    let mut directory_path = "".to_string();
+
     // get user input
-    let path = env::args().nth(1).expect("Path required");
-    let mut interval: f32 = 1.0;
-    if env::args().len() > 2 {
-        interval = env::args()
-            .nth(2)
-            .unwrap()
-            .parse()
-            .expect("Failed to parse argument as number!");
+    for (index, argument) in env::args().enumerate() {
+        match argument.as_str() {
+            "-h" | "--help" => {
+                println!("[help message]");
+            }
+            "-i" | "--interval" => {
+                interval = env::args()
+                    .nth(index + 1)
+                    .expect("Flag '-i' or '--interval' implied non-existent argument!")
+                    .parse()
+                    .expect("Failed to parse argument as number!");
+            }
+            "-f" | "--file-path" => {
+                file_path = env::args()
+                    .nth(index + 1)
+                    .expect("Flag '-f' or '--file-path' implied non-existent argument!")
+            }
+            "-d" | "--directory-path" => {
+                directory_path = env::args()
+                    .nth(index + 1)
+                    .expect("Flag '-d' or '--directory-path' implied non-existent argument!")
+            }
+            _ => (),
+        }
+    }
+
+    // a file must be provided
+    assert!(file_path != "", "A file path is required!");
+
+    // determine where our compilation output should go
+    if directory_path != "" {
+        println!("Server opened at: {directory_path}");
+        // open a directory and move resources
+    } else {
+        // create temporary directory
     }
 
     // attempt to compile for user immediately
-    compile_latex(&path);
+    compile_latex(&file_path);
 
     // attempt to open the browser, exit if failed
     if webbrowser::open("http://127.0.0.1:52839").is_err() {
@@ -46,8 +78,8 @@ fn main() {
     // handle client requests
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
-            let file_path = path.clone();
-            thread_pool.execute(move || handle_connection(stream, file_path, interval));
+            let path = file_path.clone();
+            thread_pool.execute(move || handle_connection(stream, path, interval));
         } else if let Err(error) = stream {
             eprintln!("Unable to handle stream: {}", error);
         }

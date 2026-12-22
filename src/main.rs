@@ -2,25 +2,37 @@ use std::{
     env, fs,
     io::{BufReader, prelude::*},
     net::{TcpListener, TcpStream},
+    process::ExitCode,
     thread,
     time::Duration,
 };
 
+use webbrowser;
+
 #[macro_use]
 mod utils;
-
 use utils::compile_latex;
 
-fn main() {
+fn main() -> ExitCode {
     // get user input
     let path = env::args().nth(1).expect("Path required");
     let mut interval: f32 = 1.0;
     if env::args().len() > 2 {
-        interval = env::args().nth(2).unwrap().parse().expect("Failed to parse argument as number!");
+        interval = env::args()
+            .nth(2)
+            .unwrap()
+            .parse()
+            .expect("Failed to parse argument as number!");
     }
 
     // attempt to compile for user immediately
     compile_latex(&path);
+
+    // attempt to open the browser, exit if failed
+    if webbrowser::open("http://127.0.0.1:52839").is_err() {
+        eprintln!("Failed to open web browser!");
+        return ExitCode::FAILURE;
+    }
 
     // create TCP listener (port is LaTeX in phonepad)
     let listener =
@@ -36,6 +48,9 @@ fn main() {
             eprintln!("Unable to handle stream: {}", error);
         }
     }
+
+    // don't get on my case, I like C/C++ style returns
+    return ExitCode::SUCCESS;
 }
 
 // thread logic
@@ -48,7 +63,8 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
 
     // handle the request
     match path {
-        "/" => { // main page
+        "/" => {
+            // main page
             let content = fs::read("main.html").unwrap();
             send_http! {
                 stream,
@@ -57,7 +73,8 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
                 content
             };
         }
-        "/document.pdf" => { // our (hopefully) compiled document
+        "/document.pdf" => {
+            // our (hopefully) compiled document
             let content = fs::read("document.pdf").unwrap();
             send_http! {
                 stream,
@@ -67,7 +84,8 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
                 content
             };
         }
-        "/favicon.svg" => { // icon for browser tab
+        "/favicon.svg" => {
+            // icon for browser tab
             let content = fs::read("favicon.svg").unwrap();
             send_http! {
                 stream,
@@ -76,7 +94,8 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
                 content
             };
         }
-        "/events" => { // event stream (long HTTP response)
+        "/events" => {
+            // event stream (long HTTP response)
             // send headers
             send_http! {
                 stream,
@@ -109,7 +128,8 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
                 std::thread::sleep(Duration::from_secs_f32(interval));
             }
         }
-        _ => { // anything else
+        _ => {
+            // anything else
             // soft 404
             let content = fs::read("404.pdf").unwrap();
             send_http! {

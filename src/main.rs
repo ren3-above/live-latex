@@ -2,18 +2,19 @@ use std::{
     env, fs,
     io::{BufReader, prelude::*},
     net::{TcpListener, TcpStream},
-    process::ExitCode,
-    thread,
     time::Duration,
 };
 
 use webbrowser;
+use threadpool::ThreadPool;
 
 #[macro_use]
 mod utils;
 use utils::compile_latex;
 
-fn main() -> ExitCode {
+const MAXIMUM_THREAD_COUNT: usize = 4;
+
+fn main() {
     // get user input
     let path = env::args().nth(1).expect("Path required");
     let mut interval: f32 = 1.0;
@@ -31,26 +32,26 @@ fn main() -> ExitCode {
     // attempt to open the browser, exit if failed
     if webbrowser::open("http://127.0.0.1:52839").is_err() {
         eprintln!("Failed to open web browser!");
-        return ExitCode::FAILURE;
+        println!("Go to 'https://127.0.0.1:52839' on your browser manually to see your document");
     }
 
     // create TCP listener (port is LaTeX in phonepad)
     let listener =
         TcpListener::bind("127.0.0.1:52839").expect("Couldn't bind to '127.0.0.1' on port 52839!");
 
-    // one stream will be for events, so we need at least two threads
-    // TODO implement thread pool
+    // one stream will be for events, so we need at least two threads at a time
+    assert!(MAXIMUM_THREAD_COUNT >= 2);
+    let thread_pool = ThreadPool::new(MAXIMUM_THREAD_COUNT);
+
+    // handle client requests
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
             let file_path = path.clone();
-            thread::spawn(move || handle_connection(stream, file_path, interval));
+            thread_pool.execute(move || handle_connection(stream, file_path, interval));
         } else if let Err(error) = stream {
             eprintln!("Unable to handle stream: {}", error);
         }
     }
-
-    // don't get on my case, I like C/C++ style returns
-    return ExitCode::SUCCESS;
 }
 
 // thread logic

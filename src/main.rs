@@ -1,16 +1,19 @@
 use std::{
-    env, fs,
+    env, fs, io,
     io::{BufReader, prelude::*},
     net::{TcpListener, TcpStream},
+    sync::mpsc,
     time::Duration,
 };
 
+use tempdir::TempDir;
 use threadpool::ThreadPool;
 use webbrowser;
 
 #[macro_use]
 mod utils;
 use utils::compile_latex;
+use utils::handle_input;
 
 const MAXIMUM_THREAD_COUNT: usize = 4;
 
@@ -21,11 +24,14 @@ const NOTFOUND_BYTES: &'static [u8] = include_bytes!("404.html");
 
 fn main() {
     // options
+    // interval in seconds between checking the document
     let mut interval = 1.0;
+    // the path to the LaTeX document
     let mut file_path = "".to_string();
+    // the path to the directory where compilation is output
     let mut directory_path = "".to_string();
 
-    // get user input
+    // get command line arguments
     for (index, argument) in env::args().enumerate() {
         match argument.as_str() {
             "-h" | "--help" => {
@@ -39,9 +45,12 @@ fn main() {
                     .expect("Failed to parse argument as number!");
             }
             "-f" | "--file-path" => {
-                file_path = env::args()
+                let current_directory = env::current_dir().unwrap().to_str().unwrap().to_string();
+                let relative_file_path = env::args()
                     .nth(index + 1)
-                    .expect("Flag '-f' or '--file-path' implied non-existent argument!")
+                    .expect("Flag '-f' or '--file-path' implied non-existent argument!");
+                file_path = format! {"{current_directory}/{relative_file_path}"};
+                // FIXME ^this is probably platform specific
             }
             "-d" | "--directory-path" => {
                 directory_path = env::args()
@@ -55,16 +64,21 @@ fn main() {
     // a file must be provided
     assert!(file_path != "", "A file path is required!");
 
+    // create temporary directory
+    let temp_dir = TempDir::new("live-latex").expect("Could not create output directory!");
+
     // determine where our compilation output should go
     if directory_path != "" {
-        println!("Server opened at: {directory_path}");
-        // open a directory and move resources
+        // open a directory
+        if let Err(error) = fs::create_dir_all(&directory_path) {
+            panic!("Unable open directory: {}", error);
+        }
     } else {
-        // create temporary directory
+        directory_path = temp_dir.path().to_str().unwrap().to_string();
     }
 
     // attempt to compile for user immediately
-    compile_latex(&file_path);
+    compile_latex(&file_path, &directory_path);
 
     // attempt to open the browser, exit if failed
     if webbrowser::open("http://127.0.0.1:52839").is_err() {
@@ -75,24 +89,51 @@ fn main() {
     // create TCP listener (port is LaTeX in phonepad)
     let listener =
         TcpListener::bind("127.0.0.1:52839").expect("Couldn't bind to '127.0.0.1' on port 52839!");
+    listener.set_nonblocking(true).unwrap();
 
     // one stream will be for events, so we need at least two threads at a time
     assert!(MAXIMUM_THREAD_COUNT >= 2);
     let thread_pool = ThreadPool::new(MAXIMUM_THREAD_COUNT);
 
+    let (tx, rx) = mpsc::channel();
+    thread_pool.execute(|| handle_input(tx));
+
     // handle client requests
-    for stream in listener.incoming() {
-        if let Ok(stream) = stream {
-            let path = file_path.clone();
-            thread_pool.execute(move || handle_connection(stream, path, interval));
-        } else if let Err(error) = stream {
-            eprintln!("Unable to handle stream: {}", error);
+    'listening: for result in listener.incoming() {
+        match result {
+            Ok(stream) => {
+                let in_path = file_path.clone();
+                let out_path = directory_path.clone();
+                thread_pool.execute(move || handle_connection(stream, in_path, out_path, interval));
+            }
+            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if let Ok(user_quit) = rx.try_recv()
+                    && user_quit == true
+                {
+                    println!("{user_quit}");
+                    break 'listening;
+                } else {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+            Err(error) => {
+                eprintln!("Couldn't handle stream: {error}");
+            }
         }
     }
+
+    temp_dir.close().expect(
+        "Failed to remove temporary output directory, check your system temporary directory!",
+    );
 }
 
 // thread logic
-fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
+fn handle_connection(
+    mut stream: TcpStream,
+    file_path: String,
+    directory_path: String,
+    interval: f32,
+) {
     // get the request
     let buffer_reader: BufReader<&TcpStream> = BufReader::new(&stream);
     let request_line = buffer_reader.lines().next().unwrap().unwrap();
@@ -112,7 +153,7 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
         }
         "/document.pdf" => {
             // our (hopefully) compiled document
-            let content = fs::read("document.pdf").unwrap();
+            let content = fs::read(format!("{directory_path}/document.pdf")).unwrap();
             send_http! {
                 stream,
                 "HTTP/1.1 200 OK",
@@ -150,7 +191,7 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
                 if last_modified > timestamp {
                     timestamp = last_modified;
                     // attempt to re-compile
-                    compile_latex(&file_path);
+                    compile_latex(&file_path, &directory_path);
                     // update client
                     if stream.write_all(b"data: updated\n\n").is_err() {
                         break; // client shut down for some reason

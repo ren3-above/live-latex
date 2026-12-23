@@ -1,4 +1,10 @@
-use std::{process::{Command, Stdio}, fs, fs::OpenOptions, io::Write};
+use std::{
+    io,
+    fs::File,
+    io::Write,
+    process::{Command, Stdio},
+    sync::mpsc
+};
 
 const FAILURE_BYTES: &'static [u8] = include_bytes!("failure.pdf");
 
@@ -44,30 +50,26 @@ macro_rules! send_http {
     };
 }
 
-fn replace_file(old_file_path: &str, new_content: &'static [u8]) {
-    match fs::exists(old_file_path) {
-        Ok(true) => (), // all good, nothing to do
-        Ok(false) => { // file doesn't exit, make it
-            fs::File::create(old_file_path).expect(format!("Failed to create file: {old_file_path}").as_str());
+pub fn handle_input(tx: mpsc::Sender<bool>) {
+    loop {
+        let lines = io::stdin().lines();
+        for line in lines {
+            if let Ok(text) = line {
+                match text.to_lowercase().as_str() {
+                    "q" | "quit" | "e" | "exit" => {
+                        tx.send(true).unwrap();
+                    },
+                    _ => (),
+                }
+            }
         }
-        // something jank happened
-        Err(error) => eprintln!("Couldn't check file {old_file_path}: {error}"),
     }
-
-    // grab new file content
-    // let content = fs::read(new_file_path).unwrap();
-    // overwrite old file content
-    let mut file = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(old_file_path)
-        .unwrap();
-    file.write_all(new_content).unwrap();
 }
 
-pub fn compile_latex(file_path: &str) {
+pub fn compile_latex(file_path: &str, directory_path: &str) {
     match Command::new("pdflatex")
         .arg("-jobname=document")
+        .arg(format!("-output-directory={directory_path}"))
         .arg("-halt-on-error")
         .arg(file_path)
         .stdout(Stdio::null())
@@ -76,10 +78,13 @@ pub fn compile_latex(file_path: &str) {
     {
         Ok(status) if status.success() => (),
         Ok(_) => {
-            replace_file("document.pdf", FAILURE_BYTES);
+            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap(); // FIXME path will have to be dynamic
+            file.write_all(FAILURE_BYTES).unwrap();
         }
         Err(_) => {
-            replace_file("document.pdf", FAILURE_BYTES);
+            // let mut file = File::create("document.pdf").unwrap(); // FIXME path will have to be dynamic
+            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap(); // FIXME path will have to be dynamic
+            file.write_all(FAILURE_BYTES).unwrap();
         }
     }
 }

@@ -4,5 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+tempdir = "0.3.7"
 threadpool = "1.8.1"
 webbrowser = "1.2.8"

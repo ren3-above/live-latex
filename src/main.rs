@@ -1,29 +1,25 @@
-use std::{
-    env, fs, io,
-    io::{BufReader, prelude::*},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    time::Duration,
-};
-
-use tempdir::TempDir;
-use threadpool::ThreadPool;
-use webbrowser;
+// imports
+use std::{env, fs, io, net::TcpListener, sync::mpsc, time::Duration};
 
 #[macro_use]
 mod utils;
 use utils::compile_latex;
 use utils::handle_input;
 
+mod handle_connection;
+use handle_connection::handle_connection;
+
+// crates
+use tempdir::TempDir;
+use threadpool::ThreadPool;
+use webbrowser;
+
+// maximum number of server threads (minimum 3)
 const MAXIMUM_THREAD_COUNT: usize = 4;
 
-// resources
-const HTML_BYTES: &'static [u8] = include_bytes!("main.html");
-const FAVICON_BYTES: &'static [u8] = include_bytes!("favicon.svg");
-const NOTFOUND_BYTES: &'static [u8] = include_bytes!("404.html");
-
 fn main() {
-    // options
+    // CLI OPTIONS
+    //
     // interval in seconds between checking the document
     let mut interval = 1.0;
     // the path to the LaTeX document
@@ -38,6 +34,7 @@ fn main() {
                 println!("[help message]");
             }
             "-i" | "--interval" => {
+                // set interval to next item
                 interval = env::args()
                     .nth(index + 1)
                     .expect("Flag '-i' or '--interval' implied non-existent argument!")
@@ -45,14 +42,18 @@ fn main() {
                     .expect("Failed to parse argument as number!");
             }
             "-f" | "--file-path" => {
+                // get current directory
                 let current_directory = env::current_dir().unwrap().to_str().unwrap().to_string();
+                // get relative file path
                 let relative_file_path = env::args()
                     .nth(index + 1)
                     .expect("Flag '-f' or '--file-path' implied non-existent argument!");
+                // set file path to the concatenated paths
                 file_path = format! {"{current_directory}/{relative_file_path}"};
                 // FIXME ^this is probably platform specific
             }
             "-d" | "--directory-path" => {
+                // set directory path to the next item (this one is absolute only)
                 directory_path = env::args()
                     .nth(index + 1)
                     .expect("Flag '-d' or '--directory-path' implied non-existent argument!")
@@ -64,6 +65,8 @@ fn main() {
     // a file must be provided
     assert!(file_path != "", "A file path is required!");
 
+    // PATH MANAGEMENT
+    //
     // create temporary directory
     let temp_dir = TempDir::new("live-latex").expect("Could not create output directory!");
 
@@ -77,6 +80,8 @@ fn main() {
         directory_path = temp_dir.path().to_str().unwrap().to_string();
     }
 
+    // INITIAL SETUP
+    //
     // attempt to compile for user immediately
     compile_latex(&file_path, &directory_path);
 
@@ -86,133 +91,58 @@ fn main() {
         println!("Go to 'https://127.0.0.1:52839' on your browser manually to see your document");
     }
 
+    // SERVER SETUP
+    //
     // create TCP listener (port is LaTeX in phonepad)
     let listener =
         TcpListener::bind("127.0.0.1:52839").expect("Couldn't bind to '127.0.0.1' on port 52839!");
+    // allows us to check for user input while handling streams
     listener.set_nonblocking(true).unwrap();
 
-    // one stream will be for events, so we need at least two threads at a time
-    assert!(MAXIMUM_THREAD_COUNT >= 2);
+    // one thread will be for events, another for user input, so we need at least three threads at a time
+    assert!(MAXIMUM_THREAD_COUNT >= 3);
+    // create thread pool
     let thread_pool = ThreadPool::new(MAXIMUM_THREAD_COUNT);
 
-    let (tx, rx) = mpsc::channel();
-    thread_pool.execute(|| handle_input(tx));
+    // user input thread
+    let (transmitter, receiver) = mpsc::channel();
+    thread_pool.execute(|| handle_input(transmitter));
 
+    // SERVER
+    //
     // handle client requests
     'listening: for result in listener.incoming() {
         match result {
+            // stream from client
             Ok(stream) => {
+                // send stream and options to thread
                 let in_path = file_path.clone();
                 let out_path = directory_path.clone();
                 thread_pool.execute(move || handle_connection(stream, in_path, out_path, interval));
             }
+            // no (unhandled) stream from client at this time
             Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
-                if let Ok(user_quit) = rx.try_recv()
+                // check if user input thread has sent a quit message
+                if let Ok(user_quit) = receiver.try_recv()
                     && user_quit == true
                 {
-                    println!("{user_quit}");
-                    break 'listening;
+                    break 'listening; // stop handling client requests
                 } else {
+                    // we don't want to use too much of the CPU checking
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
+            // some real IO error, no need to panic
             Err(error) => {
                 eprintln!("Couldn't handle stream: {error}");
             }
         }
     }
 
+    // CLEAN-UP
+    //
+    // explicitly close temporary directory
     temp_dir.close().expect(
         "Failed to remove temporary output directory, check your system temporary directory!",
     );
-}
-
-// thread logic
-fn handle_connection(
-    mut stream: TcpStream,
-    file_path: String,
-    directory_path: String,
-    interval: f32,
-) {
-    // get the request
-    let buffer_reader: BufReader<&TcpStream> = BufReader::new(&stream);
-    let request_line = buffer_reader.lines().next().unwrap().unwrap();
-    let request: &str = request_line.split_whitespace().nth(1).unwrap();
-    let path: &str = request.split("?").next().unwrap();
-
-    // handle the request
-    match path {
-        "/" => {
-            // main page
-            send_http! {
-                stream,
-                "HTTP/1.1 200 OK",
-                "Content-Type: text/html; charset=utf-8",
-                HTML_BYTES
-            };
-        }
-        "/document.pdf" => {
-            // our (hopefully) compiled document
-            let content = fs::read(format!("{directory_path}/document.pdf")).unwrap();
-            send_http! {
-                stream,
-                "HTTP/1.1 200 OK",
-                "Content-Type: application/pdf",
-                "Content-Disposition: inline",
-                content
-            };
-        }
-        "/favicon.svg" => {
-            // icon for browser tab
-            send_http! {
-                stream,
-                "HTTP/1.1 200 OK",
-                "Content-Type: image/svg+xml",
-                FAVICON_BYTES
-            };
-        }
-        "/events" => {
-            // event stream (long HTTP response)
-            // send headers
-            send_http! {
-                stream,
-                "HTTP/1.1 200 OK",
-                "Content-Type: text/event-stream",
-                "Cache-Control: no-cache",
-                "Connection: keep-alive"
-            };
-
-            // get inital time
-            let mut timestamp = fs::metadata(&file_path).unwrap().modified().unwrap();
-            loop {
-                // check if document has updated
-                let last_modified = fs::metadata(&file_path).unwrap().modified().unwrap();
-                // if modified since last, re-compile and update client
-                if last_modified > timestamp {
-                    timestamp = last_modified;
-                    // attempt to re-compile
-                    compile_latex(&file_path, &directory_path);
-                    // update client
-                    if stream.write_all(b"data: updated\n\n").is_err() {
-                        break; // client shut down for some reason
-                    }
-                } else {
-                    if stream.write_all(b": keepalive\n\n").is_err() {
-                        break; // client shut down for some reason
-                    }
-                }
-                // no need to spam-check
-                std::thread::sleep(Duration::from_secs_f32(interval));
-            }
-        }
-        _ => {
-            // anything else
-            send_http! {
-                stream,
-                "HTTP/1.1 404 Not Found",
-                "Content-Type: text/html; charset=utf-8",
-                NOTFOUND_BYTES
-            };
-        }
-    }
 }

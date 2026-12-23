@@ -1,13 +1,16 @@
+// imports
 use std::{
-    io,
     fs::File,
+    io,
     io::Write,
     process::{Command, Stdio},
-    sync::mpsc
+    sync::mpsc,
 };
 
+// the contents of our failure-to-compile display document
 const FAILURE_BYTES: &'static [u8] = include_bytes!("failure.pdf");
 
+// sends an HTTP response given a TCP stream, headers, and optional content
 macro_rules! send_http {
     // no content case
     {$stream:ident, $($header:literal),+} => {
@@ -50,15 +53,19 @@ macro_rules! send_http {
     };
 }
 
-pub fn handle_input(tx: mpsc::Sender<bool>) {
+// waits for user input, sends signal to quit
+pub fn handle_input(transmitter: mpsc::Sender<bool>) {
     loop {
         let lines = io::stdin().lines();
+        // for each line
         for line in lines {
             if let Ok(text) = line {
+                // if line is an quit request
                 match text.to_lowercase().as_str() {
                     "q" | "quit" | "e" | "exit" => {
-                        tx.send(true).unwrap();
-                    },
+                        // send signal to quit
+                        transmitter.send(true).unwrap();
+                    }
                     _ => (),
                 }
             }
@@ -66,25 +73,30 @@ pub fn handle_input(tx: mpsc::Sender<bool>) {
     }
 }
 
+// attempts to compile a LaTeX file
 pub fn compile_latex(file_path: &str, directory_path: &str) {
+    // use pdflatex to compile
     match Command::new("pdflatex")
-        .arg("-jobname=document")
-        .arg(format!("-output-directory={directory_path}"))
-        .arg("-halt-on-error")
-        .arg(file_path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .arg("-jobname=document") // sets name of ouput files to 'document'
+        .arg(format!("-output-directory={directory_path}")) // sets the output directory
+        .arg("-halt-on-error") // don't spawn recovery dialogue
+        .arg(file_path) // provide file to compile
+        .stdout(Stdio::null()) // silence output
+        .stderr(Stdio::null()) // silence errors
         .status()
     {
+        // if successful, there's nothing else to do!
         Ok(status) if status.success() => (),
+        // if unsuccessful, swap output file with the failure file
         Ok(_) => {
-            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap(); // FIXME path will have to be dynamic
+            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap();
             file.write_all(FAILURE_BYTES).unwrap();
         }
-        Err(_) => {
-            // let mut file = File::create("document.pdf").unwrap(); // FIXME path will have to be dynamic
-            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap(); // FIXME path will have to be dynamic
+        // if we failed to even run pdflatex, do the same and warn user
+        Err(error) => {
+            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap();
             file.write_all(FAILURE_BYTES).unwrap();
+            eprintln!("Failed to call 'pdflatex': {error}");
         }
     }
 }

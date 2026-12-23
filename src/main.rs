@@ -14,6 +14,11 @@ use utils::compile_latex;
 
 const MAXIMUM_THREAD_COUNT: usize = 4;
 
+// resources
+const HTML_BYTES: &'static [u8] = include_bytes!("main.html");
+const FAVICON_BYTES: &'static [u8] = include_bytes!("favicon.svg");
+const NOTFOUND_BYTES: &'static [u8] = include_bytes!("404.html");
+
 fn main() {
     // options
     let mut interval = 1.0;
@@ -98,12 +103,11 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
     match path {
         "/" => {
             // main page
-            let content = fs::read("main.html").unwrap();
             send_http! {
                 stream,
                 "HTTP/1.1 200 OK",
                 "Content-Type: text/html; charset=utf-8",
-                content
+                HTML_BYTES
             };
         }
         "/document.pdf" => {
@@ -119,12 +123,11 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
         }
         "/favicon.svg" => {
             // icon for browser tab
-            let content = fs::read("favicon.svg").unwrap();
             send_http! {
                 stream,
                 "HTTP/1.1 200 OK",
                 "Content-Type: image/svg+xml",
-                content
+                FAVICON_BYTES
             };
         }
         "/events" => {
@@ -163,14 +166,11 @@ fn handle_connection(mut stream: TcpStream, file_path: String, interval: f32) {
         }
         _ => {
             // anything else
-            // soft 404
-            let content = fs::read("404.pdf").unwrap();
             send_http! {
                 stream,
-                "HTTP/1.1 200 OK",
-                "Content-Type: application/pdf",
-                "Content-Disposition: inline",
-                content
+                "HTTP/1.1 404 Not Found",
+                "Content-Type: text/html; charset=utf-8",
+                NOTFOUND_BYTES
             };
         }
     }

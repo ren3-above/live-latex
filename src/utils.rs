@@ -1,5 +1,7 @@
 use std::{process::{Command, Stdio}, fs, fs::OpenOptions, io::Write};
 
+const FAILURE_BYTES: &'static [u8] = include_bytes!("failure.pdf");
+
 macro_rules! send_http {
     // no content case
     {$stream:ident, $($header:literal),+} => {
@@ -42,7 +44,7 @@ macro_rules! send_http {
     };
 }
 
-fn replace_file(old_file_path: &str, new_file_path: &str) {
+fn replace_file(old_file_path: &str, new_content: &'static [u8]) {
     match fs::exists(old_file_path) {
         Ok(true) => (), // all good, nothing to do
         Ok(false) => { // file doesn't exit, make it
@@ -53,14 +55,14 @@ fn replace_file(old_file_path: &str, new_file_path: &str) {
     }
 
     // grab new file content
-    let content = fs::read(new_file_path).unwrap();
+    // let content = fs::read(new_file_path).unwrap();
     // overwrite old file content
     let mut file = OpenOptions::new()
         .write(true)
         .truncate(true)
         .open(old_file_path)
         .unwrap();
-    file.write_all(&content).unwrap();
+    file.write_all(new_content).unwrap();
 }
 
 pub fn compile_latex(file_path: &str) {
@@ -74,10 +76,10 @@ pub fn compile_latex(file_path: &str) {
     {
         Ok(status) if status.success() => (),
         Ok(_) => {
-            replace_file("document.pdf", "failure.pdf");
+            replace_file("document.pdf", FAILURE_BYTES);
         }
         Err(_) => {
-            replace_file("document.pdf", "failure.pdf");
+            replace_file("document.pdf", FAILURE_BYTES);
         }
     }
 }

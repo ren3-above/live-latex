@@ -16,22 +16,60 @@ use webbrowser;
 
 // maximum number of server threads (minimum 3)
 const MAXIMUM_THREAD_COUNT: usize = 4;
+// where our server with open, port is LaTeX in phone pad
+const URL: &str = "http://127.0.0.1:52839";
+// current version
+const VERSION_NUMBER: &str = "v0.1";
+// default interval
+const DEFAULT_INTERVAL: f32 = 1.0;
+// live-latex -h | --help output
+const HELP_MESSAGE: &str =
+"Live LaTeX, provides auto compilation of LaTeX documents and a web server to view them.
+
+Usage:
+    live-latex file_path [options]
+    live-latex -h | --help
+    live-latex --version
+
+Options:
+    -h, --help                      Show this screen.
+    --version                       Show version.
+    -v, --verbose                   Enable verbose output.
+    -d <path>, --directory <path>   Set custom compilation output directory.
+    -i <secs>, --interval  <secs>   Set interval, in seconds, for checking file changes [default: 1.0].
+
+Report bugs to:             ren3_above@protonmail.com
+Hosted on Microsoft GitHub: https://github.com/ren3-above/live-latex";
 
 fn main() {
+    // CLI ARGUMENTS
+    //
+    // get current directory
+    let current_directory = env::current_dir().unwrap();
+    // get LaTeX file path
+    let given_file_path = env::args().nth(1).expect("A file path is required!");
+    let file_path = PathBuf::new().join(current_directory).join(given_file_path);
+
     // CLI OPTIONS
     //
     // interval in seconds between checking the document
-    let mut interval = 1.0;
-    // the path to the LaTeX document
-    let mut file_path = PathBuf::new();
+    let mut interval = DEFAULT_INTERVAL;
     // the path to the directory where compilation is output
     let mut directory_path = PathBuf::new();
-
-    // get command line arguments
+    // verbose output toggle
+    let mut do_verbose_output = false;
     for (index, argument) in env::args().enumerate() {
         match argument.as_str() {
             "-h" | "--help" => {
-                println!("[help message]");
+                println!("{HELP_MESSAGE}");
+                return ();
+            }
+            "-v" | "--verbose" => {
+                do_verbose_output = true;
+            }
+            "--version" => {
+                println!("Live LaTeX {VERSION_NUMBER}");
+                return ();
             }
             "-i" | "--interval" => {
                 // set interval to next item
@@ -41,26 +79,13 @@ fn main() {
                     .parse()
                     .expect("Failed to parse argument as number!");
             }
-            "-f" | "--file-path" => {
+            "-d" | "--directory" => {
                 // get current directory
-                let current_directory = env::current_dir().unwrap();
-                // get file path
-                let given_file_path = env::args()
-                    .nth(index + 1)
-                    .expect("Flag '-f' or '--file-path' implied non-existent argument!");
-
-                // set file path to the concatenated paths
-                file_path = PathBuf::new()
-                    .join(current_directory)
-                    .join(given_file_path);
-            }
-            "-d" | "--directory-path" => {
-                 // get current directory
                 let current_directory = env::current_dir().unwrap();
                 // get directory path
                 let given_directory_path = env::args()
                     .nth(index + 1)
-                    .expect("Flag '-d' or '--directory-path' implied non-existent argument!");
+                    .expect("Flag '-d' or '--directory' implied non-existent argument!");
 
                 // set directory path to the concatenated paths
                 directory_path = PathBuf::new()
@@ -70,9 +95,6 @@ fn main() {
             _ => (),
         }
     }
-
-    // a file must be provided
-    assert!(file_path != PathBuf::new(), "A file path is required!");
 
     // PATH MANAGEMENT
     //
@@ -90,16 +112,29 @@ fn main() {
         directory_path = temp_dir.path().to_path_buf();
     }
 
+    if do_verbose_output {
+        println!("Server directory: {:#?}", directory_path)
+    }
+
     // INITIAL SETUP
     //
     // attempt to compile for user immediately
-    compile_latex(&file_path, &directory_path);
+    compile_latex(&file_path, &directory_path, do_verbose_output);
 
     // attempt to open the browser, exit if failed
-    if webbrowser::open("http://127.0.0.1:52839").is_err() {
-        eprintln!("Failed to open web browser!");
-        println!("Go to 'https://127.0.0.1:52839' on your browser manually to see your document");
+    match webbrowser::open(URL) {
+        Ok(_) if do_verbose_output => println!("Web browser opened at '{URL}'"),
+        Err(error) => {
+            eprintln!("Failed to open web browser: {error}");
+            println!(
+                "Go to '{URL}' on your browser manually to see your document"
+            );
+        }
+        _ => (),
     }
+
+    // small usage reminder for user
+    println!("Enter 'q' | 'quit' | 'e' | 'exit' to close the program at any point.");
 
     // SERVER SETUP
     //
@@ -129,7 +164,7 @@ fn main() {
                 let in_path = file_path.clone();
                 let out_path = directory_path.clone();
                 thread_pool
-                    .execute(move || handle_connection(stream, &in_path, &out_path, interval));
+                    .execute(move || handle_connection(stream, &in_path, &out_path, interval, do_verbose_output));
             }
             // no (unhandled) stream from client at this time
             Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {

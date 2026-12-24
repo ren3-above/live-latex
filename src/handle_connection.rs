@@ -24,6 +24,7 @@ pub fn handle_connection(
     file_path: &Path,
     directory_path: &Path,
     interval: f32,
+    do_verbose_output: bool
 ) {
     // get the request
     let buffer_reader: BufReader<&TcpStream> = BufReader::new(&stream);
@@ -31,12 +32,17 @@ pub fn handle_connection(
     let request: &str = request_line.split_whitespace().nth(1).unwrap();
     let path: &str = request.split("?").next().unwrap();
 
+    if do_verbose_output {
+        println!("\nPacket received:\n================\n{request_line}\n================");
+    }
+
     // handle the request
     match path {
         "/" => {
             // main page
             send_http! {
                 stream,
+                do_verbose_output,
                 "HTTP/1.1 200 OK",
                 "Content-Type: text/html; charset=utf-8",
                 HTML_BYTES
@@ -47,6 +53,7 @@ pub fn handle_connection(
             let content = fs::read(directory_path.join(Path::new("document.pdf"))).unwrap();
             send_http! {
                 stream,
+                do_verbose_output,
                 "HTTP/1.1 200 OK",
                 "Content-Type: application/pdf",
                 "Content-Disposition: inline",
@@ -57,6 +64,7 @@ pub fn handle_connection(
             // icon for browser tab
             send_http! {
                 stream,
+                do_verbose_output,
                 "HTTP/1.1 200 OK",
                 "Content-Type: image/svg+xml",
                 FAVICON_BYTES
@@ -67,6 +75,7 @@ pub fn handle_connection(
             // send headers
             send_http! {
                 stream,
+                do_verbose_output,
                 "HTTP/1.1 200 OK",
                 "Content-Type: text/event-stream",
                 "Cache-Control: no-cache",
@@ -82,7 +91,7 @@ pub fn handle_connection(
                 if last_modified > timestamp {
                     timestamp = last_modified;
                     // attempt to re-compile
-                    compile_latex(&file_path, &directory_path);
+                    compile_latex(&file_path, &directory_path, do_verbose_output);
                     // update client
                     if stream.write_all(b"data: updated\n\n").is_err() {
                         break; // client shut down for some reason
@@ -100,6 +109,7 @@ pub fn handle_connection(
             // anything else
             send_http! {
                 stream,
+                do_verbose_output,
                 "HTTP/1.1 404 Not Found",
                 "Content-Type: text/html; charset=utf-8",
                 NOTFOUND_BYTES

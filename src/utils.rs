@@ -3,9 +3,9 @@ use std::{
     fs::File,
     io,
     io::Write,
+    path::Path,
     process::{Command, Stdio},
     sync::mpsc,
-    path::Path,
 };
 
 // the contents of our failure-to-compile display document
@@ -14,7 +14,7 @@ const FAILURE_BYTES: &'static [u8] = include_bytes!("failure.pdf");
 // sends an HTTP response given a TCP stream, headers, and optional content
 macro_rules! send_http {
     // no content case
-    {$stream:ident, $($header:literal),+} => {
+    {$stream:ident, $do_verbose_output:expr, $($header:literal),+} => {
         // create string for headers
         let mut headers: String = "".to_string();
 
@@ -27,10 +27,14 @@ macro_rules! send_http {
 
         // send to the client
         $stream.write_all(headers.as_bytes()).unwrap();
+
+        if $do_verbose_output {
+            println!("\nPacket sent:\n================\n{headers}================");
+        }
     };
 
     // content case
-    {$stream:ident, $($header:literal),+, $content:ident} => {
+    {$stream:ident, $do_verbose_output:expr, $($header:literal),+, $content:ident} => {
         // create string for headers
         let mut headers: String = "".to_string();
 
@@ -51,6 +55,10 @@ macro_rules! send_http {
             temp
         };
         $stream.write_all(&packet).unwrap();
+
+        if $do_verbose_output {
+            println!("\nPacket sent:\n================\n{headers}[content]\n================");
+        }
     };
 }
 
@@ -75,7 +83,7 @@ pub fn handle_input(transmitter: mpsc::Sender<bool>) {
 }
 
 // attempts to compile a LaTeX file
-pub fn compile_latex(file_path: &Path, directory_path: &Path) {
+pub fn compile_latex(file_path: &Path, directory_path: &Path, do_verbose_output: bool) {
     let directory_str = directory_path.to_str().unwrap();
     let file_str = file_path.to_str().unwrap();
     // use pdflatex to compile
@@ -89,11 +97,18 @@ pub fn compile_latex(file_path: &Path, directory_path: &Path) {
         .status()
     {
         // if successful, there's nothing else to do!
-        Ok(status) if status.success() => (),
+        Ok(status) if status.success() => {
+            if do_verbose_output {
+                println!("\nCompilataion\n================\n{status}\n")
+            }
+        }
         // if unsuccessful, swap output file with the failure file
-        Ok(_) => {
+        Ok(status) => {
             let mut file = File::create(directory_path.join("document.pdf")).unwrap();
             file.write_all(FAILURE_BYTES).unwrap();
+            if do_verbose_output {
+                println!("\nCompilataion\n================\n{status}\n")
+            }
         }
         // if we failed to even run pdflatex, do the same and warn user
         Err(error) => {

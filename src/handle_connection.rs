@@ -1,4 +1,6 @@
+// imports
 use std::{
+    path::Path,
     fs,
     io::{BufReader, prelude::*},
     net::TcpStream,
@@ -19,8 +21,8 @@ const NOTFOUND_BYTES: &'static [u8] = include_bytes!("404.html");
 // thread logic
 pub fn handle_connection(
     mut stream: TcpStream,
-    file_path: String,
-    directory_path: String,
+    file_path: &Path,
+    directory_path: &Path,
     interval: f32,
 ) {
     // get the request
@@ -42,7 +44,7 @@ pub fn handle_connection(
         }
         "/document.pdf" => {
             // our (hopefully) compiled document
-            let content = fs::read(format!("{directory_path}/document.pdf")).unwrap();
+            let content = fs::read(directory_path.join(Path::new("document.pdf"))).unwrap();
             send_http! {
                 stream,
                 "HTTP/1.1 200 OK",
@@ -72,10 +74,10 @@ pub fn handle_connection(
             };
 
             // get inital time
-            let mut timestamp = fs::metadata(&file_path).unwrap().modified().unwrap();
+            let mut timestamp = fs::metadata(file_path).unwrap().modified().unwrap();
             loop {
                 // check if document has updated
-                let last_modified = fs::metadata(&file_path).unwrap().modified().unwrap();
+                let last_modified = fs::metadata(file_path).unwrap().modified().unwrap();
                 // if modified since last, re-compile and update client
                 if last_modified > timestamp {
                     timestamp = last_modified;

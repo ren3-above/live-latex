@@ -1,5 +1,5 @@
 // imports
-use std::{env, fs, io, net::TcpListener, sync::mpsc, time::Duration};
+use std::{env, fs, io, net::TcpListener, path::PathBuf, str::FromStr, sync::mpsc, time::Duration};
 
 #[macro_use]
 mod utils;
@@ -23,9 +23,9 @@ fn main() {
     // interval in seconds between checking the document
     let mut interval = 1.0;
     // the path to the LaTeX document
-    let mut file_path = "".to_string();
+    let mut file_path = PathBuf::new();
     // the path to the directory where compilation is output
-    let mut directory_path = "".to_string();
+    let mut directory_path = PathBuf::new();
 
     // get command line arguments
     for (index, argument) in env::args().enumerate() {
@@ -42,28 +42,35 @@ fn main() {
                     .expect("Failed to parse argument as number!");
             }
             "-f" | "--file-path" => {
+                // TODO: add absolute path support
                 // get current directory
-                let current_directory = env::current_dir().unwrap().to_str().unwrap().to_string();
+                let current_directory = env::current_dir().unwrap();
                 // get relative file path
                 let relative_file_path = env::args()
                     .nth(index + 1)
                     .expect("Flag '-f' or '--file-path' implied non-existent argument!");
                 // set file path to the concatenated paths
-                file_path = format! {"{current_directory}/{relative_file_path}"};
-                // FIXME ^this is probably platform specific
+                file_path = PathBuf::new()
+                    .join(current_directory)
+                    .join(relative_file_path);
             }
             "-d" | "--directory-path" => {
+                // TODO: add relative path support
                 // set directory path to the next item (this one is absolute only)
-                directory_path = env::args()
-                    .nth(index + 1)
-                    .expect("Flag '-d' or '--directory-path' implied non-existent argument!")
+                directory_path = PathBuf::from_str(
+                    env::args()
+                        .nth(index + 1)
+                        .expect("Flag '-d' or '--directory-path' implied non-existent argument!")
+                        .as_str(),
+                )
+                .unwrap();
             }
             _ => (),
         }
     }
 
     // a file must be provided
-    assert!(file_path != "", "A file path is required!");
+    assert!(file_path != PathBuf::new(), "A file path is required!");
 
     // PATH MANAGEMENT
     //
@@ -71,13 +78,13 @@ fn main() {
     let temp_dir = TempDir::new("live-latex").expect("Could not create output directory!");
 
     // determine where our compilation output should go
-    if directory_path != "" {
+    if directory_path != PathBuf::new() {
         // open a directory
         if let Err(error) = fs::create_dir_all(&directory_path) {
             panic!("Unable open directory: {}", error);
         }
     } else {
-        directory_path = temp_dir.path().to_str().unwrap().to_string();
+        directory_path = temp_dir.path().to_path_buf();
     }
 
     // INITIAL SETUP
@@ -118,7 +125,8 @@ fn main() {
                 // send stream and options to thread
                 let in_path = file_path.clone();
                 let out_path = directory_path.clone();
-                thread_pool.execute(move || handle_connection(stream, in_path, out_path, interval));
+                thread_pool
+                    .execute(move || handle_connection(stream, &in_path, &out_path, interval));
             }
             // no (unhandled) stream from client at this time
             Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {

@@ -5,6 +5,7 @@ use std::{
     io::Write,
     process::{Command, Stdio},
     sync::mpsc,
+    path::Path,
 };
 
 // the contents of our failure-to-compile display document
@@ -74,13 +75,15 @@ pub fn handle_input(transmitter: mpsc::Sender<bool>) {
 }
 
 // attempts to compile a LaTeX file
-pub fn compile_latex(file_path: &str, directory_path: &str) {
+pub fn compile_latex(file_path: &Path, directory_path: &Path) {
+    let directory_str = directory_path.to_str().unwrap();
+    let file_str = file_path.to_str().unwrap();
     // use pdflatex to compile
     match Command::new("pdflatex")
         .arg("-jobname=document") // sets name of ouput files to 'document'
-        .arg(format!("-output-directory={directory_path}")) // sets the output directory
+        .arg(format!("-output-directory={directory_str}")) // sets the output directory
         .arg("-halt-on-error") // don't spawn recovery dialogue
-        .arg(file_path) // provide file to compile
+        .arg(file_str) // provide file to compile
         .stdout(Stdio::null()) // silence output
         .stderr(Stdio::null()) // silence errors
         .status()
@@ -89,12 +92,12 @@ pub fn compile_latex(file_path: &str, directory_path: &str) {
         Ok(status) if status.success() => (),
         // if unsuccessful, swap output file with the failure file
         Ok(_) => {
-            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap();
+            let mut file = File::create(directory_path.join("document.pdf")).unwrap();
             file.write_all(FAILURE_BYTES).unwrap();
         }
         // if we failed to even run pdflatex, do the same and warn user
         Err(error) => {
-            let mut file = File::create(format!("{directory_path}/document.pdf")).unwrap();
+            let mut file = File::create(directory_path.join("document.pdf")).unwrap();
             file.write_all(FAILURE_BYTES).unwrap();
             eprintln!("Failed to call 'pdflatex': {error}");
         }

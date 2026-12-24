@@ -1,5 +1,5 @@
 // imports
-use std::{env, fs, io, net::TcpListener, path::PathBuf, str::FromStr, sync::mpsc, time::Duration};
+use std::{env, fs, io, net::TcpListener, path::PathBuf, sync::mpsc, time::Duration};
 
 #[macro_use]
 mod utils;
@@ -42,28 +42,30 @@ fn main() {
                     .expect("Failed to parse argument as number!");
             }
             "-f" | "--file-path" => {
-                // TODO: add absolute path support
                 // get current directory
                 let current_directory = env::current_dir().unwrap();
-                // get relative file path
-                let relative_file_path = env::args()
+                // get file path
+                let given_file_path = env::args()
                     .nth(index + 1)
                     .expect("Flag '-f' or '--file-path' implied non-existent argument!");
+
                 // set file path to the concatenated paths
                 file_path = PathBuf::new()
                     .join(current_directory)
-                    .join(relative_file_path);
+                    .join(given_file_path);
             }
             "-d" | "--directory-path" => {
-                // TODO: add relative path support
-                // set directory path to the next item (this one is absolute only)
-                directory_path = PathBuf::from_str(
-                    env::args()
-                        .nth(index + 1)
-                        .expect("Flag '-d' or '--directory-path' implied non-existent argument!")
-                        .as_str(),
-                )
-                .unwrap();
+                 // get current directory
+                let current_directory = env::current_dir().unwrap();
+                // get directory path
+                let given_directory_path = env::args()
+                    .nth(index + 1)
+                    .expect("Flag '-d' or '--directory-path' implied non-existent argument!");
+
+                // set directory path to the concatenated paths
+                directory_path = PathBuf::new()
+                    .join(current_directory)
+                    .join(given_directory_path);
             }
             _ => (),
         }
@@ -84,6 +86,7 @@ fn main() {
             panic!("Unable open directory: {}", error);
         }
     } else {
+        // let our output go to the temporary directory
         directory_path = temp_dir.path().to_path_buf();
     }
 

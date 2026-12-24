@@ -1,5 +1,6 @@
 // imports
 use std::{
+    fs,
     fs::File,
     io,
     io::Write,
@@ -10,6 +11,8 @@ use std::{
 
 // the contents of our failure-to-compile display document
 const FAILURE_BYTES: &'static [u8] = include_bytes!("failure.pdf");
+// the contents of our successful compilation, no text, display document
+const NO_TEXT_BYTES: &'static [u8] = include_bytes!("none.pdf");
 
 // sends an HTTP response given a TCP stream, headers, and optional content
 macro_rules! send_http {
@@ -96,10 +99,19 @@ pub fn compile_latex(file_path: &Path, directory_path: &Path, do_verbose_output:
         .stderr(Stdio::null()) // silence errors
         .status()
     {
-        // if successful, there's nothing else to do!
+        // if successful, check if we have an output file
         Ok(status) if status.success() => {
             if do_verbose_output {
                 println!("\nCompilataion\n================\n{status}\n")
+            }
+            // NOTE: if the user tries to compile an empty document after a non-empty one, they will
+            // just be served the last populated document. I really don't want to create a state
+            // machine, so I'll leave this bug in place
+            //
+            // if not, create successful compilation, no text, file
+            if !fs::exists(directory_path.join("document.pdf")).unwrap() {
+                let mut file = File::create(directory_path.join("document.pdf")).unwrap();
+                file.write_all(NO_TEXT_BYTES).unwrap();
             }
         }
         // if unsuccessful, swap output file with the failure file

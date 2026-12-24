@@ -16,7 +16,7 @@ const HTML_BYTES: &'static [u8] = include_bytes!("main.html");
 // the content of our site icon
 const FAVICON_BYTES: &'static [u8] = include_bytes!("favicon.svg");
 // the content of our 404 HTML page
-const NOTFOUND_BYTES: &'static [u8] = include_bytes!("404.html");
+const NOT_FOUND_BYTES: &'static [u8] = include_bytes!("404.html");
 
 // thread logic
 pub fn handle_connection(
@@ -112,7 +112,7 @@ pub fn handle_connection(
                 do_verbose_output,
                 "HTTP/1.1 404 Not Found",
                 "Content-Type: text/html; charset=utf-8",
-                NOTFOUND_BYTES
+                NOT_FOUND_BYTES
             };
         }
     }

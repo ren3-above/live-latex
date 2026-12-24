@@ -1,13 +1,18 @@
 <html>
   <head>
-    <title>File Viewer</title>
+    <title>Live LaTeX</title>
+    <!-- let the browser know we have an icon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   </head>
+  <!-- inline document -->
   <iframe title="document" id="pdf" src="/document.pdf" width="100%" height="100%"></iframe>
 
   <script>
+    // create an event source
     const event_source = new EventSource("/events");
+    // set callback for events
     event_source.onmessage = () => {
+      // reload by requesting a new version of the document
       document.getElementById("pdf").src = "/document.pdf?=" + Date.now();
     };
   </script>
